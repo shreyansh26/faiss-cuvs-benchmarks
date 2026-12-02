@@ -49,7 +49,7 @@ Each index searches for the ten nearest vectors by squared L2 distance. Query ba
 | Flat | Classic, cuVS | Exact search over the full database. |
 | IVF-Flat | Classic, cuVS | 1,024 lists. Search 1, 8, 32, or 64 lists per query. cuVS also runs at 66 probes for the comparison near 99.5% recall. |
 | IVF-PQ | Classic, cuVS | 1,024 lists and 16 subquantizers with 8 bits each. Same probe sweep through 64. |
-| IVF-RaBitQ | Faiss CPU, cuVS | 1,024 lists, one bit per dimension, and the same probe sweep through 64. |
+| IVF-RaBitQ | Faiss CPU, cuVS | 1,024 lists, one bit per dimension, and the same probe sweep through 64. cuVS searches use `LUT16`. |
 | CAGRA | cuVS | Graph search with 64 outgoing links per stored vector. Search depth 96, with an iteration cap of 26 for batches up to 256 and 72 for batch 1,024. |
 
 Faiss-based IVF indexes train on the same 100,000 base vectors, sampled without replacement with seed 2026. Native cuVS IVF-RaBitQ builds from the full dataset and selects its own training sample. The CPU benchmark uses Faiss `IVF1024,RaBitQ` with the OpenMP thread count set in the command above. cuVS IVF-RaBitQ search timings include copying queries to the GPU and results back to the host.

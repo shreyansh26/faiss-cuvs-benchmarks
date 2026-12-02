@@ -42,6 +42,7 @@ extern "C" int search_rabitq(
                                      cudaMemcpyHostToDevice, stream.get()));
         rabitq::search_params params;
         params.n_probes = nprobe;
+        params.mode = rabitq::search_mode::LUT16;
         rabitq::search(handle, params, *index,
                        raft::make_device_matrix_view<const float>(query_buf.data(), rows, dim),
                        raft::make_device_matrix_view(id_buf.data(), rows, k),
