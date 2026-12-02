@@ -1,0 +1,2 @@
+cuvs rmm_pool=True calls=100 recall@10=0.56149 qps=382998 mean_ms=2.6736 p50_ms=2.6754 p95_ms=3.3536
+cuvs rmm_pool=True calls=100 recall@10=0.56296 qps=465736 mean_ms=2.1987 p50_ms=2.1845 p95_ms=2.2484

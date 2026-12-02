@@ -1,0 +1,12 @@
+<section id="ivfpq-b300" data-viz-composition>
+  <div data-viz-container></div>
+  <script type="application/json" data-viz-chart>
+{"id": "ivfpq-b300", "title": "Classic IVFPQ throughput advantage", "columns": ["Batch", "nprobe", "Speedup", "Classic QPS", "cuVS QPS"], "rows": [["1", "1", 1.5037088408886292, 5164.0873238786335, 3434.2335320891466], ["1", "8", 1.6228751670854837, 5603.1753952062545, 3452.6225484545303], ["1", "32", 1.4707860408474154, 5039.732043327334, 3426.556890915022], ["1", "64", 1.5190933296192421, 4664.662105812416, 3070.688294695892], ["32", "1", 2.049900663981348, 151976.29456060936, 74138.37032738878], ["32", "8", 2.0704135652693028, 149287.38569771638, 72105.10412121372], ["32", "32", 1.4758012336283832, 102843.98519885392, 69686.8811703072], ["32", "64", 1.2274133009008317, 78473.97373029469, 63934.4332285633], ["256", "1", 4.0993649321238035, 652161.8862426745, 159088.5166461142], ["256", "8", 3.707741423982967, 865490.3163528474, 233427.90593609188], ["256", "32", 3.2482626230528644, 474814.9859577166, 146175.0606579538], ["256", "64", 2.0112326073698568, 283345.71634461614, 140881.62418724655], ["1,024", "1", 6.804079725663569, 2357961.509630986, 346551.1288377835], ["1,024", "8", 3.377949706363072, 1446538.2709141895, 428229.66493235034], ["1,024", "32", 2.029456972543507, 707285.1353208061, 348509.54954436386], ["1,024", "64", 1.6679031964423354, 465825.096941859, 279287.84951996704]], "spec": {"type": "bar", "x": "Batch", "y": "Speedup", "series": "nprobe", "xLabel": "Queries per batch", "yLabel": "Classic QPS \u00f7 cuVS QPS", "valueDecimals": 2, "tooltipFields": [{"field": "Classic QPS", "label": "Classic QPS"}, {"field": "cuVS QPS", "label": "cuVS QPS"}]}}
+  </script>
+</section>
+<script type="module">
+  import { mountChart } from "https://persistent.oaistatic.com/plugins/visualize/charts/1.8.1/element.js";
+  const root = document.getElementById("ivfpq-b300");
+  const config = JSON.parse(root.querySelector("[data-viz-chart]").textContent);
+  mountChart(root.querySelector("[data-viz-container]"), config);
+</script>

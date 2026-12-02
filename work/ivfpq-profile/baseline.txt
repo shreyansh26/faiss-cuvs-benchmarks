@@ -1,0 +1,4 @@
+classic calls=100 recall@10=0.56539 qps=836806 mean_ms=1.2237 p50_ms=1.2300 p95_ms=1.2735
+cuvs calls=100 recall@10=0.56236 qps=347610 mean_ms=2.9458 p50_ms=2.7288 p95_ms=3.0636
+cuvs calls=100 recall@10=0.56349 qps=340534 mean_ms=3.0070 p50_ms=2.7864 p95_ms=3.0719
+classic calls=100 recall@10=0.56539 qps=853681 mean_ms=1.1995 p50_ms=1.2092 p95_ms=1.2288
