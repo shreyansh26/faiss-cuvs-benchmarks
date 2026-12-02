@@ -170,7 +170,7 @@ def main():
         "gpu_after_search_mib",
     ]
     data = io.StringIO(newline="")
-    writer = csv.writer(data)
+    writer = csv.writer(data, lineterminator="\n")
     # Each index build gets a fresh CUDA process and allocator.
     with multiprocessing.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         for rows in pool.imap(measure_one, pairs):
@@ -182,7 +182,7 @@ def main():
         output.seek(0)
         header = next(csv.reader(output), None)
         if header is None:
-            csv.writer(output).writerow(columns)
+            csv.writer(output, lineterminator="\n").writerow(columns)
         elif header != columns:
             raise ValueError(f"Unexpected CSV header in {path}")
         output.write(data.getvalue())
