@@ -20,6 +20,7 @@ from plotly.utils import PlotlyJSONEncoder
 ROOT = Path(__file__).resolve().parent
 RECALL_TARGET = 0.995
 RECALL_BAND = (0.994, 0.996)
+RABITQ = "ivf-rabitq-1bit"
 METRICS = (
     ("retrieval_qps", "Throughput", "Queries / second", ":,.0f"),
     ("batch_latency_p95_ms", "Tail latency", "p95 batch latency (ms)", ":.3f"),
@@ -28,7 +29,7 @@ INDEX_STYLES = {
     "flat": ("Flat", "#475569"),
     "ivf-flat": ("IVF-Flat", "#0072b2"),
     "ivf-pq": ("IVF-PQ", "#b64e00"),
-    "ivf-rabitq-1bit": ("IVF-RaBitQ (1-bit)", "#008264"),
+    RABITQ: ("IVF-RaBitQ (1-bit)", "#008264"),
     "cagra": ("CAGRA", "#963b83"),
 }
 BACKEND_STYLES = {
@@ -89,6 +90,7 @@ def figure_for_batch(batch, rows, recall_range, metric_ranges, *, stacked=False)
                 y=[float(row[key]) for row in points],
                 name=label,
                 legendgroup=label,
+                meta=index,
                 showlegend=position == 1,
                 mode="lines+markers" if len(points) > 1 else "markers",
                 marker={"color": color, "symbol": symbol, "size": 9},
@@ -219,6 +221,11 @@ def write_page(path, timestamp, dataset, batches, figures, recall_range, metric_
     mobile_layout = json.dumps(
         mobile.layout, cls=PlotlyJSONEncoder, separators=(",", ":"),
     ).replace("<", "\\u003c")
+    without_rabitq = [
+        log_range([float(row[key]) for rows in batches.values() for row in rows
+                   if row["index"] != RABITQ])
+        for key, *_ in METRICS
+    ]
 
     path.write_text(f"""<!doctype html>
 <html lang="en">
@@ -258,6 +265,7 @@ baseline has no point in the band. Higher throughput and lower latency are bette
 <div id="controls">
 <label>Batch size <select id="batch-size">{options}</select></label>
 <label><input type="checkbox" id="recall-zoom"> Zoom to 99–100% recall</label>
+<label><input type="checkbox" id="show-rabitq" checked> Show RaBitQ</label>
 </div>
 <div id="detail-chart"></div>
 </section>
@@ -267,13 +275,21 @@ baseline has no point in the band. Higher throughput and lower latency are bette
 <script>
 const batchSize = document.getElementById("batch-size");
 const recallZoom = document.getElementById("recall-zoom");
+const showRabitq = document.getElementById("show-rabitq");
 const detailChart = document.getElementById("detail-chart");
 const mobile = matchMedia("(max-width: 760px)");
 const figures = JSON.parse(document.getElementById("detail-data").textContent);
 const mobileLayout = JSON.parse(document.getElementById("mobile-layout").textContent);
+const rangesWithoutRabitq = {json.dumps(without_rabitq)};
+const isRabitq = trace => trace.meta === {json.dumps(RABITQ)};
 
 function recallRange() {{
     return recallZoom.checked ? [99, 100] : figures[batchSize.value].layout.xaxis.range;
+}}
+
+function performanceRanges() {{
+    const {{yaxis, yaxis2}} = figures[batchSize.value].layout;
+    return showRabitq.checked ? [yaxis.range, yaxis2.range] : rangesWithoutRabitq;
 }}
 
 function renderDetails() {{
@@ -281,7 +297,10 @@ function renderDetails() {{
     const layout = structuredClone(mobile.matches ? mobileLayout : figure.layout);
     layout.title = figure.layout.title;
     for (const axis of ["xaxis", "xaxis2"]) layout[axis].range = recallRange();
-    Plotly.react(detailChart, structuredClone(figure.data), layout, {{displaylogo: false, responsive: true}});
+    [layout.yaxis.range, layout.yaxis2.range] = performanceRanges();
+    const traces = structuredClone(figure.data);
+    for (const trace of traces.filter(isRabitq)) trace.visible = showRabitq.checked;
+    Plotly.react(detailChart, traces, layout, {{displaylogo: false, responsive: true}});
 }}
 
 batchSize.addEventListener("change", renderDetails);
@@ -289,11 +308,24 @@ mobile.addEventListener("change", renderDetails);
 recallZoom.addEventListener("change", () => Plotly.relayout(detailChart, {{
     "xaxis.range": recallRange(), "xaxis2.range": recallRange()
 }}));
+showRabitq.addEventListener("change", () => {{
+    const indices = detailChart.data.flatMap((trace, index) => isRabitq(trace) ? [index] : []);
+    if (!indices.length) return;
+    const [throughputRange, latencyRange] = performanceRanges();
+    Plotly.update(detailChart, {{visible: showRabitq.checked}}, {{
+        "yaxis.range": throughputRange, "yaxis.autorange": false,
+        "yaxis2.range": latencyRange, "yaxis2.autorange": false
+    }}, indices);
+}});
 renderDetails();
 </script>
 </body>
 </html>
 """, encoding="utf-8")
+
+
+def log_range(values):
+    return [math.log10(min(values)) - 0.12, math.log10(max(values)) + 0.12]
 
 
 def main():
@@ -314,7 +346,7 @@ def main():
         values = [float(row[key]) for row in rows]
         if any(not math.isfinite(value) or value <= 0 for value in values):
             raise ValueError(f"{key} must contain positive, finite values")
-        metric_ranges[key] = [math.log10(min(values)) - 0.12, math.log10(max(values)) + 0.12]
+        metric_ranges[key] = log_range(values)
 
     figures = {
         batch: figure_for_batch(batch, batches[batch], recall_range, metric_ranges)

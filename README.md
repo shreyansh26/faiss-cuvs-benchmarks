@@ -60,7 +60,7 @@ Faiss-based IVF indexes train on the same 100,000 base vectors, sampled without 
 
 Each figure compares all nine backend/index combinations in the latest complete SIFT1M run at generation time. Both plots use measured recall@10 on the horizontal axis. Throughput and p95 batch latency use log scales with the same limits across batch sizes. At batch 1, batch latency is single-query latency.
 
-The interactive page also compares CAGRA and IVF-Flat using the closest measured points to 99.5% recall@10 within 99.4–99.6% from the same run. [Explore the interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
+The interactive page compares CAGRA and IVF-Flat using the closest measured points to 99.5% recall@10 within 99.4–99.6% from the same run. Turn off **Show RaBitQ** to hide both RaBitQ series and tighten the performance axes. [Explore the interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
 
 ### Batch size 256
 
