@@ -56,6 +56,36 @@ Faiss-based IVF indexes train on the same 100,000 base vectors, sampled without 
 
 **How CAGRA uses IVF-PQ.** During construction, each of the one million stored vectors takes a turn as a query. IVF-PQ finds other vectors likely to be close to it. Their IDs are candidate links for the graph. The builder forms an initial graph with 128 outgoing links per vector, then optimizes it to 64. When a new query arrives, CAGRA follows those links to find its nearest matches. The benchmark counts the IVF-PQ work in CAGRA’s build time and measures graph search for its retrieval QPS. The search settings were calibrated on the SIFT1M queries for approximately 99.5% recall@10. [NVIDIA CAGRA guide](https://docs.nvidia.com/cuvs/user-guide/api-guides/indexing-guide/cagra)
 
+## Search throughput and latency
+
+Each figure compares all nine backend/index combinations in the latest complete SIFT1M run at generation time. Both plots use measured recall@10 on the horizontal axis. Throughput and p95 batch latency use log scales with the same limits across batch sizes. At batch 1, batch latency is single-query latency.
+
+[Explore the interactive plots on GitHub Pages](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
+
+### Batch size 1
+
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1](docs/batch-1.svg)
+
+### Batch size 1,024
+
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1,024](docs/batch-1024.svg)
+
+<details>
+<summary>Batch size 32</summary>
+
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 32](docs/batch-32.svg)
+
+</details>
+
+<details>
+<summary>Batch size 256</summary>
+
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 256](docs/batch-256.svg)
+
+</details>
+
+With Chrome or Chromium installed, run `uv run plot_benchmark.py` to regenerate all four SVGs and the interactive page in `docs/` from [benchmark.csv](benchmark.csv). Open `docs/index.html` in a browser for local exploration.
+
 ## Results at matched recall
 
 For a comparison near 99.5% recall, select classic IVF-Flat at 64 probes, cuVS IVF-Flat at 66 probes, and CAGRA at the same batch size from a single completed run. Check each row’s `recall_at_10` before comparing throughput.
