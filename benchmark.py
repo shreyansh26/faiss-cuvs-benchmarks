@@ -9,12 +9,15 @@ import multiprocessing
 import os
 import subprocess
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 
 import faiss
 import h5py
 import numpy as np
+
+RABITQ = "ivf-rabitq-1bit"
 
 
 def make_index(kind, cuvs, resource):
@@ -64,34 +67,90 @@ def gpu_process_memory():
     return uuid, model, int(mib)
 
 
-def configure_cuvs_pool(resource):
+@cache
+def native_helpers():
     path = Path(__file__).resolve().parent / ".native/lib/libbenchmark_rmm_pool.so"
     try:
-        pool = ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
+        return ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
     except OSError as error:
-        raise RuntimeError("Cannot load the cuVS workspace pool. Run ./setup-env.sh.") from error
+        raise RuntimeError("Cannot load the cuVS benchmark helpers. Run ./setup-env.sh.") from error
+
+
+def configure_cuvs_pool(resource):
+    pool = native_helpers()
     pool.install_rmm_pool.argtypes = [ctypes.c_void_p, ctypes.c_int]
     if pool.install_rmm_pool(int(resource.this), 0):
         raise RuntimeError("Cannot initialize the cuVS workspace pool on CUDA device 0")
 
 
+class CuvsRaBitQ:
+    _index = None
+
+    def __init__(self, resource, base):
+        self.resource = resource
+        base = np.ascontiguousarray(base, dtype=np.float32)
+        self.dim = base.shape[1]
+        library = native_helpers()
+        pointer = ctypes.c_void_p
+        size = ctypes.c_int64
+        try:
+            build = library.build_rabitq
+        except AttributeError as error:
+            raise RuntimeError("The cuVS helper needs rebuilding. Run ./setup-env.sh.") from error
+        build.argtypes = [pointer, pointer, size, size]
+        build.restype = pointer
+        self._search = library.search_rabitq
+        self._search.argtypes = [pointer, pointer, ctypes.c_int, pointer, size, size, pointer, pointer]
+        self._free = library.free_rabitq
+        self._free.argtypes = [pointer]
+        self._free.restype = None
+        self._index = build(int(resource.this), base.ctypes.data, *base.shape)
+        if not self._index:
+            raise RuntimeError("Could not build cuVS IVF-RaBitQ")
+        self.ntotal = len(base)
+        self.nprobe = 20
+
+    def __del__(self):
+        if self._index:
+            self._free(self._index)
+
+    def search(self, queries, k, params=None):
+        if queries.ndim != 2 or queries.shape[1] != self.dim:
+            raise ValueError(f"Expected queries with {self.dim} dimensions")
+        queries = np.ascontiguousarray(queries, dtype=np.float32)
+        distances = np.empty((len(queries), k), dtype=np.float32)
+        ids = np.empty(distances.shape, dtype=np.int64)
+        if self._search(int(self.resource.this), self._index, self.nprobe, queries.ctypes.data,
+                        len(queries), k, distances.ctypes.data, ids.ctypes.data):
+            raise RuntimeError("cuVS IVF-RaBitQ search failed")
+        return distances, ids
+
+
 def measure_one(pair):
     kind, cuvs = pair
-    resource, base, train, queries, truth = load_inputs()
-    uuid, model, before_mib = gpu_process_memory()
+    cpu = kind == RABITQ and not cuvs
+    backend = "faiss-cpu" if cpu else "cuvs" if cuvs else "classic"
+    resource, base, train, queries, truth = load_inputs(cpu=cpu)
+    uuid, model, before_mib = (None, None, None) if cpu else gpu_process_memory()
     start = perf_counter()
-    index = make_index(kind, cuvs, resource)
+    if kind == RABITQ:
+        index = CuvsRaBitQ(resource, base) if cuvs else faiss.index_factory(base.shape[1], "IVF1024,RaBitQ")
+        if cpu:
+            assert index.rabitq.nb_bits == 1
+    else:
+        index = make_index(kind, cuvs, resource)
     if kind == "cagra":
         dataset = faiss.Dataset.makeDevicePadded(resource, faiss.Dataset.viewHost(base), 0)
         index.train(dataset)
         assert index.isSearchReady()
-    else:
+    elif kind != RABITQ or cpu:
         if kind != "flat":
             index.train(train)
         index.add(base)
-    resource.getResources().syncDefaultStream(0)
+    if not cpu:
+        resource.getResources().syncDefaultStream(0)
     build_s = perf_counter() - start
-    after_build_mib = gpu_process_memory()[2]
+    after_build_mib = None if cpu else gpu_process_memory()[2]
     assert index.ntotal == len(base)
     if cuvs:
         configure_cuvs_pool(resource)
@@ -107,7 +166,10 @@ def measure_one(pair):
     rows = []
     for nprobe in probes:
         if nprobe is not None:
-            faiss.GpuParameterSpace().set_index_parameter(index, "nprobe", nprobe)
+            if kind == RABITQ:
+                index.nprobe = nprobe
+            else:
+                faiss.GpuParameterSpace().set_index_parameter(index, "nprobe", nprobe)
             assert index.nprobe == nprobe
 
         for batch in (1, 32, 256, 1024):
@@ -130,24 +192,27 @@ def measure_one(pair):
                     samples.append(elapsed)
             p50, p95 = np.percentile(samples, [50, 95]) * 1000
             rows.append([
-                os.environ["CUDA_VISIBLE_DEVICES"], "cuvs" if cuvs else "classic",
+                None if cpu else os.environ["CUDA_VISIBLE_DEVICES"], backend,
                 kind, nprobe, batch, build_s, recall, batch * len(samples) / sum(samples), p50, p95,
                 params.itopk_size if params else None, params.max_iterations if params else None,
-                uuid, model, before_mib, after_build_mib, gpu_process_memory()[2],
+                uuid, model, before_mib, after_build_mib, None if cpu else gpu_process_memory()[2],
             ])
-    print(f"Finished {kind} (use_cuvs={cuvs}), build {build_s:.2f}s", flush=True)
+    threads = f", {faiss.omp_get_max_threads()} OpenMP threads" if cpu else ""
+    print(f"Finished {kind} ({backend}{threads}), build {build_s:.2f}s", flush=True)
     return rows
 
 
-def load_inputs():
+def load_inputs(*, cpu=False):
     with h5py.File("sift-128-euclidean.hdf5") as data:
         base = data["train"][:]
         queries = data["test"][:]
         truth = data["neighbors"][:, :10]
     assert base.shape == (1_000_000, 128) and queries.shape == (10_000, 128)
     train = base[np.random.default_rng(2026).choice(len(base), 100_000, replace=False)]
-    resource = faiss.StandardGpuResources()
-    resource.getResources().initializeForDevice(0)
+    resource = None
+    if not cpu:
+        resource = faiss.StandardGpuResources()
+        resource.getResources().initializeForDevice(0)
     return resource, base, train, queries, truth
 
 
@@ -160,7 +225,7 @@ def main():
         parser.error("install a cuVS-enabled Faiss build")
 
     run_started_utc = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-    pairs = [(kind, cuvs) for kind in ("flat", "ivf-flat", "ivf-pq") for cuvs in (False, True)]
+    pairs = [(kind, cuvs) for kind in ("flat", "ivf-flat", "ivf-pq", RABITQ) for cuvs in (False, True)]
     pairs.append(("cagra", True))
     columns = [
         "run_started_utc", "dataset", "faiss_version", "cuda_visible_devices", "backend", "index",

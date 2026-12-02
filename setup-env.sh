@@ -23,7 +23,7 @@ diff -u <(sed -n '/^https:/p' native-linux-64.lock | sort) \
 "${CXX:-g++}" -std=c++20 -O2 -shared -fPIC -DUSE_NVIDIA_CUVS \
     -isystem .native/include/rapids -isystem .native/include \
     -isystem .native/targets/x86_64-linux/include -isystem .native/targets/x86_64-linux/include/cccl \
-    rmm_pool.cpp -L.native/lib -Wl,-rpath,'$ORIGIN' -lfaiss -lrmm -lcudart \
+    rmm_pool.cpp cuvs_rabitq.cpp -L.native/lib -Wl,-rpath,'$ORIGIN' -lfaiss -lcuvs -lrmm -lcudart \
     -o .native/lib/libbenchmark_rmm_pool.so
 
 uv venv --allow-existing --python .native/bin/python --system-site-packages .venv
