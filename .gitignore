@@ -1,0 +1,6 @@
+.venv/
+.native/
+.tools/
+__pycache__/
+sift-128-euclidean.hdf5
+/work/ivfpq-profile/rmm_pool.so

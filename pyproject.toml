@@ -1,0 +1,17 @@
+[project]
+name = "gpu-vector-benchmark"
+version = "0.1.0"
+description = "SIFT1M benchmarks for classic and cuVS-backed GPU Faiss"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "h5py==3.16.0",
+    "numpy==2.2.6",
+]
+
+[dependency-groups]
+monitoring = ["nvitop==1.7.2"]
+
+[tool.uv]
+default-groups = ["monitoring"]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
