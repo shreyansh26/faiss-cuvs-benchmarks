@@ -38,7 +38,7 @@ CUDA_VISIBLE_DEVICES=7 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 \
 
 A completed run appends one row per search configuration to `benchmark.csv`. All rows from a run share one UTC timestamp. Each backend/index pair gets a fresh process and one index build, which serves every search configuration for that pair. [Benchmark results](benchmark.csv)
 
-After each cuVS build and before the first search, the runner installs a process-local RMM pool per GPU and routes both RAFT workspaces through it. Each pool initially reserves 256 MiB and can grow as needed. The after-search memory column includes retained pool memory. [Allocator helper](rmm_pool.cpp)
+After each cuVS build and before the first search, the runner installs a process-local RMM pool per GPU and routes both RAFT workspaces through it. Each pool initially reserves 256 MiB and can grow as needed. The after-search memory column includes retained pool memory. [Allocator helper](cpp/rmm_pool.cpp)
 
 ## What gets compared
 
