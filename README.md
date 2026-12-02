@@ -56,6 +56,18 @@ Faiss-based IVF indexes train on the same 100,000 base vectors, sampled without 
 
 **How CAGRA uses IVF-PQ.** During construction, each of the one million stored vectors takes a turn as a query. IVF-PQ finds other vectors likely to be close to it. Their IDs are candidate links for the graph. The builder forms an initial graph with 128 outgoing links per vector, then optimizes it to 64. When a new query arrives, CAGRA follows those links to find its nearest matches. The benchmark counts the IVF-PQ work in CAGRA’s build time and measures graph search for its retrieval QPS. The search settings were calibrated on the SIFT1M queries for approximately 99.5% recall@10. [NVIDIA CAGRA guide](https://docs.nvidia.com/cuvs/user-guide/api-guides/indexing-guide/cagra)
 
+## Results at matched recall
+
+At roughly **99.5% recall@10**, cuVS CAGRA delivered **3.56× the throughput** and **65% lower p95 batch latency** than cuVS IVF-Flat at batch **1,024**. At batch **1**, CAGRA delivered **17% lower throughput** and **11% higher p95 latency**. The [interactive benchmark](https://shreyansh26.github.io/faiss-cuvs-benchmarks/) shows how both metrics change across the four batch sizes.
+
+The table shows the measured operating points at batch 1,024. The comparison and all plots below use the B300 device 7 LUT16 run starting at `2026-12-02T19:15:42` UTC.
+
+| Backend and index | Build (s) | Recall@10 | Queries/s | Batch p95 (ms) | GPU after search (MiB) |
+|---|---:|---:|---:|---:|---:|
+| Classic IVF-Flat, 64 probes | 1.91 | 99.506% | 111,887 | 9.403 | 3,030 |
+| cuVS IVF-Flat, 66 probes | 0.63 | 99.510% | 247,213 | 4.249 | 3,264 |
+| cuVS CAGRA | 73.27 | 99.518% | 879,853 | 1.476 | 3,316 |
+
 ## Search throughput and latency
 
 Each figure compares all nine backend/index combinations in the latest complete SIFT1M run at generation time. Both plots use measured recall@10 on the horizontal axis. Throughput and p95 batch latency use log scales with the same limits across batch sizes. At batch 1, batch latency is single-query latency.
@@ -85,20 +97,6 @@ Each figure compares all nine backend/index combinations in the latest complete 
 </details>
 
 With Chrome or Chromium installed, run `uv run plot_benchmark.py` to regenerate all four SVGs and the interactive page in `docs/` from [benchmark.csv](benchmark.csv). Open `docs/index.html` in a browser for local exploration.
-
-## Results at matched recall
-
-For a comparison near 99.5% recall, select classic IVF-Flat at 64 probes, cuVS IVF-Flat at 66 probes, and CAGRA at the same batch size from a single completed run. Check each row’s `recall_at_10` before comparing throughput.
-
-At batch **1,024**, CAGRA delivered **1,001,700 queries/s** at 99.511% recall. cuVS IVF-Flat delivered 242,567 queries/s at 99.504% recall. These measurements are from the B300 device 7 run with `run_started_utc` beginning `2026-12-02T18:42:58`. [Raw measurements](benchmark.csv)
-
-| Backend and index | Build (s) | Recall@10 | Queries/s | Batch p50 (ms) | GPU after search (MiB) |
-|---|---:|---:|---:|---:|---:|
-| Classic IVF-Flat, 64 probes | 2.70 | 99.506% | 109,084 | 9.17 | 3,030 |
-| cuVS IVF-Flat, 66 probes | 0.65 | 99.504% | 242,567 | 4.21 | 3,264 |
-| cuVS CAGRA | 81.63 | 99.511% | 1,001,700 | 1.00 | 3,316 |
-
-Batch size matters. In two earlier runs, single-query median latency overlapped for CAGRA (0.292–0.312 ms) and cuVS IVF-Flat (0.285–0.318 ms). At batch 1,024, CAGRA delivered 5.06–5.22× the throughput of cuVS IVF-Flat in those runs. [First comparison](archive/b300-cagra-ivf.csv) · [Independent repeat](archive/b300-cagra-ivf-repeat.csv)
 
 ## Reading the CSV
 

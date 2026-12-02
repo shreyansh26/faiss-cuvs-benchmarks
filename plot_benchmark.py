@@ -5,6 +5,7 @@
 """Export the latest complete benchmark run as SVGs and an interactive page."""
 
 import csv
+import json
 import math
 from collections import defaultdict
 from html import escape
@@ -13,6 +14,7 @@ from pathlib import Path
 import plotly.graph_objects as go
 import plotly.io as pio
 from plotly.subplots import make_subplots
+from plotly.utils import PlotlyJSONEncoder
 
 
 ROOT = Path(__file__).resolve().parent
@@ -55,8 +57,11 @@ def latest_complete_run(path):
     raise ValueError("No run covers every batch and search setting in benchmark.csv")
 
 
-def figure_for_batch(batch, rows, recall_range, metric_ranges):
-    figure = make_subplots(rows=1, cols=2, subplot_titles=[m[1] for m in METRICS])
+def figure_for_batch(batch, rows, recall_range, metric_ranges, *, stacked=False):
+    figure = make_subplots(
+        rows=2 if stacked else 1, cols=1 if stacked else 2,
+        subplot_titles=[metric[1] for metric in METRICS], vertical_spacing=0.21,
+    )
     series = defaultdict(list)
     for row in rows:
         series[row["index"], row["backend"]].append(row)
@@ -73,13 +78,13 @@ def figure_for_batch(batch, rows, recall_range, metric_ranges):
             if row["itopk_size"] else "Exact search"
             for row in points
         ]
-        for col, (key, _, metric_label, fmt) in enumerate(METRICS, start=1):
+        for position, (key, _, metric_label, fmt) in enumerate(METRICS, start=1):
             figure.add_trace(go.Scatter(
                 x=recall,
                 y=[float(row[key]) for row in points],
                 name=label,
                 legendgroup=label,
-                showlegend=col == 1,
+                showlegend=position == 1,
                 mode="lines+markers" if len(points) > 1 else "markers",
                 marker={"color": color, "symbol": symbol, "size": 9},
                 line={"color": color, "dash": dash, "width": 2},
@@ -88,22 +93,190 @@ def figure_for_batch(batch, rows, recall_range, metric_ranges):
                     "%{customdata}<br>Recall@10: %{x:.3f}%"
                     f"<br>{metric_label}: %{{y{fmt}}}<extra>{label}</extra>"
                 ),
-            ), row=1, col=col)
+            ), row=position if stacked else 1, col=1 if stacked else position)
 
     figure.update_xaxes(title_text="Recall@10 (%)", range=recall_range, ticksuffix="%")
-    for col, (key, _, label, _) in enumerate(METRICS, start=1):
-        figure.update_yaxes(title_text=label, type="log", dtick=1,
-                            range=metric_ranges[key], col=col)
+    for position, (key, _, label, _) in enumerate(METRICS, start=1):
+        figure.update_yaxes(
+            title_text=label, type="log", dtick=1, range=metric_ranges[key],
+            row=position if stacked else 1, col=1 if stacked else position,
+        )
     figure.update_layout(
         title={"text": f"Batch size {batch:,}", "x": 0.5, "xanchor": "center"},
         template="plotly_white",
-        height=500,
-        margin={"l": 75, "r": 25, "t": 87, "b": 140},
-        font={"family": "Arial, sans-serif", "size": 15, "color": "#1e293b"},
-        legend={"orientation": "h", "x": 0.5, "xanchor": "center", "y": -0.31,
-                "yanchor": "top", "entrywidth": 235},
+        height=820 if stacked else 500,
+        margin={"l": 65 if stacked else 75, "r": 20 if stacked else 25,
+                "t": 87, "b": 245 if stacked else 140},
+        font={"family": "Arial, sans-serif", "size": 13 if stacked else 15,
+              "color": "#1e293b"},
+        legend={"orientation": "h", "x": 0.5, "xanchor": "center",
+                "y": -0.125 if stacked else -0.31, "yanchor": "top",
+                "entrywidth": 245 if stacked else 235},
     )
     return figure
+
+
+def matched_rows(batches):
+    settings = (
+        ("ivf-flat", "cuvs", "66"),
+        ("ivf-flat", "classic", "64"),
+        ("cagra", "cuvs", ""),
+    )
+    matched = []
+    for index, backend, nprobe in settings:
+        points = []
+        for batch, rows in sorted(batches.items()):
+            candidates = [row for row in rows
+                          if (row["index"], row["backend"], row["nprobe"])
+                          == (index, backend, nprobe)]
+            if len(candidates) != 1 or abs(float(candidates[0]["recall_at_10"]) - 0.995) > 0.001:
+                raise ValueError(f"Expected one {backend} {index} point near 99.5% recall at batch {batch}")
+            points.append(candidates[0])
+        matched.append(points)
+    return matched
+
+
+def summary_figure(matched, key, metric_label, fmt):
+    baseline = [float(row[key]) for row in matched[0]]
+    figure = go.Figure()
+    for points in matched:
+        index, backend = points[0]["index"], points[0]["backend"]
+        index_label, color = INDEX_STYLES[index]
+        backend_label, symbol, dash = BACKEND_STYLES[backend]
+        values = [float(row[key]) for row in points]
+        ratios = [value / reference for value, reference in zip(values, baseline, strict=True)]
+        labels = [f"{ratios[0]:.2f}×", *([""] * (len(points) - 2)), f"{ratios[-1]:.2f}×"]
+        if points is matched[0]:
+            color, labels = "#64748b", None
+        figure.add_scatter(
+            x=[f"{int(row['batch_size']):,}" for row in points], y=ratios,
+            name=f"{index_label} · {backend_label}",
+            mode="lines+markers+text" if labels else "lines+markers",
+            line={"color": color, "dash": dash, "width": 3 if index == "cagra" else 2},
+            marker={"symbol": symbol, "size": 8}, text=labels, textposition="top center",
+            customdata=[(value, 100 * float(row["recall_at_10"]))
+                        for value, row in zip(values, points, strict=True)],
+            hovertemplate=(
+                "Batch %{x}<br>Relative to cuVS IVF-Flat: %{y:.2f}×"
+                f"<br>{metric_label}: %{{customdata[0]{fmt}}}"
+                "<br>Recall@10: %{customdata[1]:.3f}%"
+            ),
+        )
+    figure.update_xaxes(type="category", title_text="Batch size")
+    figure.update_yaxes(ticksuffix="×", rangemode="tozero",
+                        range=[0, max(max(trace.y) for trace in figure.data) * 1.2])
+    figure.update_layout(
+        template="plotly_white", height=325,
+        margin={"l": 45, "r": 22, "t": 20, "b": 92},
+        legend={"orientation": "h", "y": -0.31, "yanchor": "top"},
+    )
+    return figure
+
+
+def write_page(path, timestamp, dataset, batches, figures, recall_range, metric_ranges):
+    matched = matched_rows(batches)
+    config = {"displaylogo": False, "responsive": True}
+    summary = []
+    for position, (key, title, label, fmt) in enumerate(METRICS):
+        chart = summary_figure(matched, key, label, fmt).to_html(
+            full_html=False, include_plotlyjs="cdn" if position == 0 else False,
+            div_id=f"summary-{position}", config=config,
+        )
+        summary.append(f"<div><h3>Relative {title.lower()}</h3>{chart}</div>")
+
+    baseline, _, cagra = matched
+    largest = max(figures)
+    qps_ratio = float(cagra[-1]["retrieval_qps"]) / float(baseline[-1]["retrieval_qps"])
+    p95_ratio = float(cagra[-1]["batch_latency_p95_ms"]) / float(baseline[-1]["batch_latency_p95_ms"])
+    latency_change = abs(1 - p95_ratio)
+    latency_direction = "lower" if p95_ratio < 1 else "higher"
+    options = "".join(
+        f'<option value="{batch}"{" selected" if batch == largest else ""}>{batch:,}</option>'
+        for batch in figures
+    )
+    details = ",".join(f'"{batch}":{figure.to_json()}' for batch, figure in figures.items())
+    details = details.replace("<", "\\u003c")
+    mobile = figure_for_batch(
+        largest, batches[largest], recall_range, metric_ranges, stacked=True,
+    )
+    mobile_layout = json.dumps(
+        mobile.layout, cls=PlotlyJSONEncoder, separators=(",", ":"),
+    ).replace("<", "\\u003c")
+
+    path.write_text(f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(dataset)} vector search benchmarks</title>
+<style>
+body {{ margin: 0 auto; max-width: 1040px; padding: 24px 16px; color: #1e293b;
+        font: 16px/1.5 system-ui, sans-serif; }}
+h1, h2, h3 {{ line-height: 1.2; }}
+h1 {{ margin-bottom: 12px; }}
+section {{ margin-block: 28px; }}
+.lead {{ background: #f6edf6; border-left: 4px solid #963b83; padding: 12px 16px; }}
+.summary {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }}
+.summary > div, #detail-chart {{ min-width: 0; border: 1px solid #dbe2ea; }}
+.summary h3 {{ margin: 16px 16px 0; }}
+#controls {{ display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-block: 16px; }}
+select {{ font: inherit; margin-left: 6px; }}
+footer {{ overflow-wrap: anywhere; }}
+@media (max-width: 760px) {{ .summary {{ grid-template-columns: minmax(0, 1fr); }} }}
+</style>
+</head>
+<body>
+<h1>{escape(dataset)} vector search benchmarks</h1>
+<section aria-labelledby="matched-title">
+<h2 id="matched-title">Performance at ~99.5% Recall@10</h2>
+<p class="lead">At batch {largest:,}, cuVS CAGRA delivered <strong>{qps_ratio:.2f}× the throughput</strong>
+of cuVS IVF-Flat with <strong>{latency_change:.0%} {latency_direction} p95 batch latency</strong>.</p>
+<p>cuVS IVF-Flat (66 probes) is the 1× baseline at each batch size.
+Classic IVF-Flat uses 64 probes. Higher throughput and lower latency are better.</p>
+<div class="summary">{"".join(summary)}</div>
+</section>
+<section aria-labelledby="detail-title">
+<h2 id="detail-title">Full recall sweeps</h2>
+<p>Hover for measurements and settings. Click a legend entry to toggle that index in both plots.</p>
+<div id="controls">
+<label>Batch size <select id="batch-size">{options}</select></label>
+<label><input type="checkbox" id="recall-zoom"> Zoom to 99–100% recall</label>
+</div>
+<div id="detail-chart"></div>
+</section>
+<footer><p>Run {escape(timestamp)}. Batch latency measures the time to return the whole batch.</p></footer>
+<script type="application/json" id="detail-data">{{{details}}}</script>
+<script type="application/json" id="mobile-layout">{mobile_layout}</script>
+<script>
+const batchSize = document.getElementById("batch-size");
+const recallZoom = document.getElementById("recall-zoom");
+const detailChart = document.getElementById("detail-chart");
+const mobile = matchMedia("(max-width: 760px)");
+const figures = JSON.parse(document.getElementById("detail-data").textContent);
+const mobileLayout = JSON.parse(document.getElementById("mobile-layout").textContent);
+
+function recallRange() {{
+    return recallZoom.checked ? [99, 100] : figures[batchSize.value].layout.xaxis.range;
+}}
+
+function renderDetails() {{
+    const figure = figures[batchSize.value];
+    const layout = structuredClone(mobile.matches ? mobileLayout : figure.layout);
+    layout.title = figure.layout.title;
+    for (const axis of ["xaxis", "xaxis2"]) layout[axis].range = recallRange();
+    Plotly.react(detailChart, structuredClone(figure.data), layout, {{displaylogo: false, responsive: true}});
+}}
+
+batchSize.addEventListener("change", renderDetails);
+mobile.addEventListener("change", renderDetails);
+recallZoom.addEventListener("change", () => Plotly.relayout(detailChart, {{
+    "xaxis.range": recallRange(), "xaxis2.range": recallRange()
+}}));
+renderDetails();
+</script>
+</body>
+</html>
+""", encoding="utf-8")
 
 
 def main():
@@ -137,41 +310,8 @@ def main():
         width=1040,
     )
 
-    sections = []
-    for position, (batch, figure) in enumerate(figures.items()):
-        chart = figure.to_html(
-            full_html=False, include_plotlyjs="cdn" if position == 0 else False,
-            div_id=f"batch-{batch}-chart",
-            config={"displaylogo": False, "responsive": True},
-        )
-        sections.append(
-            f'<section id="batch-{batch}" aria-label="Batch size {batch:,}">'
-            f'<div class="chart">{chart}</div></section>'
-        )
-    links = " · ".join(f'<a href="#batch-{batch}">{batch:,}</a>' for batch in figures)
-    dataset = escape(rows[0]["dataset"])
-    (output / "index.html").write_text(f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{dataset} vector search benchmarks</title>
-<style>
-body {{ margin: 0 auto; max-width: 1040px; padding: 24px 16px; color: #1e293b;
-        font: 16px system-ui, sans-serif; }}
-section {{ margin-block: 24px; overflow-x: auto; border: 1px solid #dbe2ea; }}
-.chart {{ min-width: 850px; }}
-</style>
-</head>
-<body>
-<h1>{dataset} vector search benchmarks</h1>
-<p>Run {escape(timestamp)}. Latency measures the time to return the whole batch.</p>
-<p>Hover for measurements and search settings. Click a legend entry to toggle both plots.</p>
-<nav aria-label="Batch sizes">Batch size {links}</nav>
-{''.join(sections)}
-</body>
-</html>
-""", encoding="utf-8")
+    write_page(output / "index.html", timestamp, rows[0]["dataset"],
+               batches, figures, recall_range, metric_ranges)
 
 
 if __name__ == "__main__":
