@@ -47,7 +47,7 @@ Each index searches for the ten nearest vectors by squared L2 distance. Query ba
 | Index | Backends | Build and search settings |
 |---|---|---|
 | Flat | Classic, cuVS | Exact search over the full database. |
-| IVF-Flat | Classic, cuVS | 1,024 lists. The CSV records the number of lists searched per query under `nprobe`. |
+| IVF-Flat | Classic, cuVS | 1,024 lists. Search 1, 8, 32, or 64 lists per query. |
 | IVF-PQ | Classic, cuVS | 1,024 lists and 16 subquantizers with 8 bits each. Same probe sweep through 64. |
 | IVF-RaBitQ | Faiss CPU, cuVS | 1,024 lists, one bit per dimension, and the same probe sweep through 64. cuVS searches use `LUT16`. |
 | CAGRA | cuVS | Graph search with 64 outgoing links per stored vector. Search depth 96, with an iteration cap of 26 for batches up to 256 and 72 for batch 1,024. |

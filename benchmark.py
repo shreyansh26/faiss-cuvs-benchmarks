@@ -155,11 +155,7 @@ def measure_one(pair):
     if cuvs:
         configure_cuvs_pool(resource)
 
-    probes = [None]
-    if kind.startswith("ivf-"):
-        probes = [1, 8, 32, 64]
-        if kind == "ivf-flat" and cuvs:
-            probes.append(66)
+    probes = [1, 8, 32, 64] if kind.startswith("ivf-") else [None]
     params = faiss.SearchParametersCagra() if kind == "cagra" else None
     if params is not None:
         params.itopk_size = 96
