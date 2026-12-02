@@ -18,6 +18,8 @@ from plotly.utils import PlotlyJSONEncoder
 
 
 ROOT = Path(__file__).resolve().parent
+RECALL_TARGET = 0.995
+RECALL_BAND = (0.994, 0.996)
 METRICS = (
     ("retrieval_qps", "Throughput", "Queries / second", ":,.0f"),
     ("batch_latency_p95_ms", "Tail latency", "p95 batch latency (ms)", ":.3f"),
@@ -42,19 +44,22 @@ def latest_complete_run(path):
         for row in csv.DictReader(source):
             runs[row["run_started_utc"]].append(row)
 
-    def configuration(row):
-        return tuple(row[key] for key in (
-            "batch_size", "backend", "index", "nprobe", "itopk_size",
-        ))
+    def coverage(rows):
+        return {(row["batch_size"], row["backend"], row["index"]) for row in rows}
 
-    # A change to the CAGRA iteration cap is part of a run's tuning.
-    expected = {configuration(row) for rows in runs.values() for row in rows}
+    expected = set().union(*(coverage(rows) for rows in runs.values()))
+    batch_sizes = {batch for batch, _, _ in expected}
     for timestamp in sorted(runs, reverse=True):
         rows = runs[timestamp]
-        configurations = {configuration(row) for row in rows}
-        if configurations == expected and len(configurations) == len(rows):
+        sweeps = defaultdict(set)
+        for row in rows:
+            setting = (row["backend"], row["index"], row["nprobe"], row["itopk_size"])
+            sweeps[setting].add(row["batch_size"])
+        if (coverage(rows) == expected
+                and all(sizes == batch_sizes for sizes in sweeps.values())
+                and sum(map(len, sweeps.values())) == len(rows)):
             return timestamp, rows
-    raise ValueError("No run covers every batch and search setting in benchmark.csv")
+    raise ValueError("No run covers every batch and index with complete sweeps in benchmark.csv")
 
 
 def figure_for_batch(batch, rows, recall_range, metric_ranges, *, stacked=False):
@@ -117,54 +122,55 @@ def figure_for_batch(batch, rows, recall_range, metric_ranges, *, stacked=False)
 
 
 def matched_rows(batches):
-    settings = (
-        ("ivf-flat", "cuvs", "66"),
-        ("ivf-flat", "classic", "64"),
-        ("cagra", "cuvs", ""),
-    )
-    matched = []
-    for index, backend, nprobe in settings:
-        points = []
-        for batch, rows in sorted(batches.items()):
-            candidates = [row for row in rows
-                          if (row["index"], row["backend"], row["nprobe"])
-                          == (index, backend, nprobe)]
-            if len(candidates) != 1 or abs(float(candidates[0]["recall_at_10"]) - 0.995) > 0.001:
-                raise ValueError(f"Expected one {backend} {index} point near 99.5% recall at batch {batch}")
-            points.append(candidates[0])
-        matched.append(points)
+    matched = {}
+    for index, backend in (("ivf-flat", "cuvs"), ("ivf-flat", "classic"), ("cagra", "cuvs")):
+        matched[index, backend] = [
+            min(
+                (row for row in rows if (row["index"], row["backend"]) == (index, backend)
+                 and RECALL_BAND[0] <= float(row["recall_at_10"]) <= RECALL_BAND[1]),
+                key=lambda row: abs(float(row["recall_at_10"]) - RECALL_TARGET),
+                default=None,
+            )
+            for _, rows in sorted(batches.items())
+        ]
     return matched
 
 
-def summary_figure(matched, key, metric_label, fmt):
-    baseline = [float(row[key]) for row in matched[0]]
+def summary_figure(batches, matched, key, metric_label, fmt):
+    baseline = matched["ivf-flat", "cuvs"]
     figure = go.Figure()
-    for points in matched:
-        index, backend = points[0]["index"], points[0]["backend"]
+    for (index, backend), points in matched.items():
         index_label, color = INDEX_STYLES[index]
         backend_label, symbol, dash = BACKEND_STYLES[backend]
-        values = [float(row[key]) for row in points]
-        ratios = [value / reference for value, reference in zip(values, baseline, strict=True)]
-        labels = [f"{ratios[0]:.2f}×", *([""] * (len(points) - 2)), f"{ratios[-1]:.2f}×"]
-        if points is matched[0]:
+        ratios = [float(row[key]) / float(reference[key]) if row and reference else None
+                  for row, reference in zip(points, baseline, strict=True)]
+        labels = [f"{ratio:.2f}×" if ratio is not None and position in (0, len(points) - 1) else ""
+                  for position, ratio in enumerate(ratios)]
+        if points is baseline:
             color, labels = "#64748b", None
         figure.add_scatter(
-            x=[f"{int(row['batch_size']):,}" for row in points], y=ratios,
+            x=[f"{batch:,}" for batch in batches], y=ratios,
             name=f"{index_label} · {backend_label}",
             mode="lines+markers+text" if labels else "lines+markers",
             line={"color": color, "dash": dash, "width": 3 if index == "cagra" else 2},
             marker={"symbol": symbol, "size": 8}, text=labels, textposition="top center",
-            customdata=[(value, 100 * float(row["recall_at_10"]))
-                        for value, row in zip(values, points, strict=True)],
+            customdata=[(float(row[key]), 100 * float(row["recall_at_10"])) if row else None
+                        for row in points],
             hovertemplate=(
                 "Batch %{x}<br>Relative to cuVS IVF-Flat: %{y:.2f}×"
                 f"<br>{metric_label}: %{{customdata[0]{fmt}}}"
                 "<br>Recall@10: %{customdata[1]:.3f}%"
             ),
         )
-    figure.update_xaxes(type="category", title_text="Batch size")
+    figure.update_xaxes(type="category", title_text="Batch size",
+                        categoryarray=[f"{batch:,}" for batch in batches])
+    largest_ratio = max((ratio for trace in figure.data for ratio in trace.y
+                         if ratio is not None), default=1)
     figure.update_yaxes(ticksuffix="×", rangemode="tozero",
-                        range=[0, max(max(trace.y) for trace in figure.data) * 1.2])
+                        range=[0, largest_ratio * 1.2])
+    if all(row is None for row in baseline):
+        figure.add_annotation(text="No cuVS IVF-Flat points in the recall band",
+                              x=0.5, y=0.5, xref="paper", yref="paper", showarrow=False)
     figure.update_layout(
         template="plotly_white", height=325,
         margin={"l": 45, "r": 22, "t": 20, "b": 92},
@@ -175,21 +181,32 @@ def summary_figure(matched, key, metric_label, fmt):
 
 def write_page(path, timestamp, dataset, batches, figures, recall_range, metric_ranges):
     matched = matched_rows(batches)
+    batch_sizes = sorted(batches)
     config = {"displaylogo": False, "responsive": True}
     summary = []
     for position, (key, title, label, fmt) in enumerate(METRICS):
-        chart = summary_figure(matched, key, label, fmt).to_html(
+        chart = summary_figure(batch_sizes, matched, key, label, fmt).to_html(
             full_html=False, include_plotlyjs="cdn" if position == 0 else False,
             div_id=f"summary-{position}", config=config,
         )
         summary.append(f"<div><h3>Relative {title.lower()}</h3>{chart}</div>")
 
-    baseline, _, cagra = matched
+    baseline = matched["ivf-flat", "cuvs"]
+    cagra = matched["cagra", "cuvs"]
+    lead = ""
+    for batch, graph, reference in reversed(list(zip(batch_sizes, cagra, baseline, strict=True))):
+        if graph is None or reference is None:
+            continue
+        qps_ratio = float(graph["retrieval_qps"]) / float(reference["retrieval_qps"])
+        p95_ratio = float(graph["batch_latency_p95_ms"]) / float(reference["batch_latency_p95_ms"])
+        latency_direction = "lower" if p95_ratio < 1 else "higher"
+        lead = (
+            f'<p class="lead">At batch {batch:,}, cuVS CAGRA delivered '
+            f"<strong>{qps_ratio:.2f}× the throughput</strong> of cuVS IVF-Flat with "
+            f"<strong>{abs(1 - p95_ratio):.0%} {latency_direction} p95 batch latency</strong>.</p>"
+        )
+        break
     largest = max(figures)
-    qps_ratio = float(cagra[-1]["retrieval_qps"]) / float(baseline[-1]["retrieval_qps"])
-    p95_ratio = float(cagra[-1]["batch_latency_p95_ms"]) / float(baseline[-1]["batch_latency_p95_ms"])
-    latency_change = abs(1 - p95_ratio)
-    latency_direction = "lower" if p95_ratio < 1 else "higher"
     options = "".join(
         f'<option value="{batch}"{" selected" if batch == largest else ""}>{batch:,}</option>'
         for batch in figures
@@ -229,10 +246,10 @@ footer {{ overflow-wrap: anywhere; }}
 <h1>{escape(dataset)} vector search benchmarks</h1>
 <section aria-labelledby="matched-title">
 <h2 id="matched-title">Performance at ~99.5% Recall@10</h2>
-<p class="lead">At batch {largest:,}, cuVS CAGRA delivered <strong>{qps_ratio:.2f}× the throughput</strong>
-of cuVS IVF-Flat with <strong>{latency_change:.0%} {latency_direction} p95 batch latency</strong>.</p>
-<p>cuVS IVF-Flat (66 probes) is the 1× baseline at each batch size.
-Classic IVF-Flat uses 64 probes. Higher throughput and lower latency are better.</p>
+{lead}
+<p>For each index and batch size, the plots use the measured point closest to 99.5% within
+99.4–99.6% Recall@10. cuVS IVF-Flat is the 1× baseline. Gaps indicate that an index or its
+baseline has no point in the band. Higher throughput and lower latency are better.</p>
 <div class="summary">{"".join(summary)}</div>
 </section>
 <section aria-labelledby="detail-title">

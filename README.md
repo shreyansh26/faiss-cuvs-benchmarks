@@ -36,7 +36,7 @@ CUDA_VISIBLE_DEVICES=7 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 \
     uv run --locked python benchmark.py
 ```
 
-A completed run appends **112 rows** to `benchmark.csv`, including 32 rows each for IVF-PQ and one-bit IVF-RaBitQ. All rows from a run share one UTC timestamp. Each backend/index pair gets a fresh process and one index build, which serves every search configuration for that pair. [Benchmark results](benchmark.csv)
+A completed run appends one row per search configuration to `benchmark.csv`. All rows from a run share one UTC timestamp. Each backend/index pair gets a fresh process and one index build, which serves every search configuration for that pair. [Benchmark results](benchmark.csv)
 
 After each cuVS build and before the first search, the runner installs a process-local RMM pool per GPU and routes both RAFT workspaces through it. Each pool initially reserves 256 MiB and can grow as needed. The after-search memory column includes retained pool memory. [Allocator helper](rmm_pool.cpp)
 
@@ -47,32 +47,20 @@ Each index searches for the ten nearest vectors by squared L2 distance. Query ba
 | Index | Backends | Build and search settings |
 |---|---|---|
 | Flat | Classic, cuVS | Exact search over the full database. |
-| IVF-Flat | Classic, cuVS | 1,024 lists. Search 1, 8, 32, or 64 lists per query. cuVS also runs at 66 probes for the comparison near 99.5% recall. |
+| IVF-Flat | Classic, cuVS | 1,024 lists. The CSV records the number of lists searched per query under `nprobe`. |
 | IVF-PQ | Classic, cuVS | 1,024 lists and 16 subquantizers with 8 bits each. Same probe sweep through 64. |
 | IVF-RaBitQ | Faiss CPU, cuVS | 1,024 lists, one bit per dimension, and the same probe sweep through 64. cuVS searches use `LUT16`. |
 | CAGRA | cuVS | Graph search with 64 outgoing links per stored vector. Search depth 96, with an iteration cap of 26 for batches up to 256 and 72 for batch 1,024. |
 
 Faiss-based IVF indexes train on the same 100,000 base vectors, sampled without replacement with seed 2026. Native cuVS IVF-RaBitQ builds from the full dataset and selects its own training sample. The CPU benchmark uses Faiss `IVF1024,RaBitQ` with the OpenMP thread count set in the command above. cuVS IVF-RaBitQ search timings include copying queries to the GPU and results back to the host.
 
-**How CAGRA uses IVF-PQ.** During construction, each of the one million stored vectors takes a turn as a query. IVF-PQ finds other vectors likely to be close to it. Their IDs are candidate links for the graph. The builder forms an initial graph with 128 outgoing links per vector, then optimizes it to 64. When a new query arrives, CAGRA follows those links to find its nearest matches. The benchmark counts the IVF-PQ work in CAGRA’s build time and measures graph search for its retrieval QPS. The search settings were calibrated on the SIFT1M queries for approximately 99.5% recall@10. [NVIDIA CAGRA guide](https://docs.nvidia.com/cuvs/user-guide/api-guides/indexing-guide/cagra)
-
-## Results at matched recall
-
-At roughly **99.5% recall@10**, cuVS CAGRA delivered **3.56× the throughput** and **65% lower p95 batch latency** than cuVS IVF-Flat at batch **1,024**. At batch **1**, CAGRA delivered **17% lower throughput** and **11% higher p95 latency**. The [interactive benchmark](https://shreyansh26.github.io/faiss-cuvs-benchmarks/) shows how both metrics change across the four batch sizes.
-
-The table shows the measured operating points at batch 1,024. The comparison and all plots below use the B300 device 7 LUT16 run starting at `2026-12-02T19:15:42` UTC.
-
-| Backend and index | Build (s) | Recall@10 | Queries/s | Batch p95 (ms) | GPU after search (MiB) |
-|---|---:|---:|---:|---:|---:|
-| Classic IVF-Flat, 64 probes | 1.91 | 99.506% | 111,887 | 9.403 | 3,030 |
-| cuVS IVF-Flat, 66 probes | 0.63 | 99.510% | 247,213 | 4.249 | 3,264 |
-| cuVS CAGRA | 73.27 | 99.518% | 879,853 | 1.476 | 3,316 |
+**How CAGRA uses IVF-PQ.** During construction, each of the one million stored vectors takes a turn as a query. IVF-PQ finds other vectors likely to be close to it. Their IDs are candidate links for the graph. The builder forms an initial graph with 128 outgoing links per vector, then optimizes it to 64. When a new query arrives, CAGRA follows those links to find its nearest matches. The benchmark counts the IVF-PQ work in CAGRA’s build time and measures graph search for its retrieval QPS. [NVIDIA CAGRA guide](https://docs.nvidia.com/cuvs/user-guide/api-guides/indexing-guide/cagra)
 
 ## Search throughput and latency
 
 Each figure compares all nine backend/index combinations in the latest complete SIFT1M run at generation time. Both plots use measured recall@10 on the horizontal axis. Throughput and p95 batch latency use log scales with the same limits across batch sizes. At batch 1, batch latency is single-query latency.
 
-[Explore the interactive plots on GitHub Pages](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
+The interactive page also compares CAGRA and IVF-Flat using the closest measured points to 99.5% recall@10 within 99.4–99.6% from the same run. [Explore the interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
 
 ### Batch size 256
 
@@ -113,6 +101,6 @@ The cuVS IVF-RaBitQ rows with `run_started_utc` beginning `2026-12-02T18:55:38` 
 | `recall_at_10` | Fraction from 0 to 1 of the ten reference IDs recovered, measured separately over all 10,000 queries at the row’s batch size. Ties at the tenth distance can give exact search a slightly different valid ID. |
 | `gpu_before_build_mib`, `gpu_after_build_mib`, `gpu_after_search_mib` | Resident GPU memory for the benchmark PID, sampled after resource initialization, after the synchronized build, and after the timed searches. Values include CUDA context and retained buffers. Transient peaks can be higher. GPU fields are empty on `faiss-cpu` rows. |
 
-For the build’s incremental GPU footprint, subtract `gpu_before_build_mib` from `gpu_after_build_mib`. For example, the CAGRA build above went from 2,218 to 3,028 MiB, an increase of 810 MiB. Its process held 3,316 MiB after the batch-1,024 searches.
+For the build’s incremental GPU footprint, subtract `gpu_before_build_mib` from `gpu_after_build_mib`.
 
 Earlier one- and two-GPU sweeps are available in the archive. The two-GPU runs replicated the full index and split each query batch across devices. Those CSVs used a separate timing format and did not record memory. [Archived measurements](archive/)
