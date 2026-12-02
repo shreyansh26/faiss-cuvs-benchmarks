@@ -1,7 +1,8 @@
-"""Benchmark classic and cuVS-backed GPU Faiss on ANN-Benchmarks SIFT1M."""
+"""Benchmark classic and cuVS-backed GPU Faiss on SIFT1M and append one B300 run to benchmark.csv."""
 
 import argparse
 import csv
+import ctypes
 import fcntl
 import io
 import multiprocessing
@@ -16,7 +17,7 @@ import h5py
 import numpy as np
 
 
-def make_index(kind, cuvs, device, resource):
+def make_index(kind, cuvs, resource):
     if kind == "cagra":
         config = faiss.GpuIndexCagraConfig()
     elif kind == "flat":
@@ -25,7 +26,7 @@ def make_index(kind, cuvs, device, resource):
         config = faiss.GpuIndexIVFFlatConfig()
     else:
         config = faiss.GpuIndexIVFPQConfig()
-    config.device = device
+    config.device = 0
     config.use_cuvs = cuvs
     assert faiss.should_use_cuvs(config) == cuvs
     if kind == "cagra":
@@ -63,62 +64,61 @@ def gpu_process_memory():
     return uuid, model, int(mib)
 
 
-def measure(kind, cuvs, resources, base, train, queries, truth, matched=False, history=False):
-    if history:
-        uuid, model, before_mib = gpu_process_memory()
-    start = perf_counter()
-    indexes = [make_index(kind, cuvs, d, r) for d, r in enumerate(resources)]
-    if len(indexes) == 1:
-        index = indexes[0]
-    else:
-        index = faiss.IndexReplicas(128, True)
-        for child in indexes:
-            index.addIndex(child)
+def configure_cuvs_pool(resource):
+    path = Path(__file__).resolve().parent / ".native/lib/libbenchmark_rmm_pool.so"
+    try:
+        pool = ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
+    except OSError as error:
+        raise RuntimeError("Cannot load the cuVS workspace pool. Run ./setup-env.sh.") from error
+    pool.install_rmm_pool.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    if pool.install_rmm_pool(int(resource.this), 0):
+        raise RuntimeError("Cannot initialize the cuVS workspace pool on CUDA device 0")
 
-    if not history:
-        start = perf_counter()  # Historical CSVs time training and population only.
+
+def measure_one(pair):
+    kind, cuvs = pair
+    resource, base, train, queries, truth = load_inputs()
+    uuid, model, before_mib = gpu_process_memory()
+    start = perf_counter()
+    index = make_index(kind, cuvs, resource)
     if kind == "cagra":
-        dataset = faiss.Dataset.makeDevicePadded(resources[0], faiss.Dataset.viewHost(base), 0)
+        dataset = faiss.Dataset.makeDevicePadded(resource, faiss.Dataset.viewHost(base), 0)
         index.train(dataset)
         assert index.isSearchReady()
     else:
         if kind != "flat":
             index.train(train)
         index.add(base)
-    for device, resource in enumerate(resources):
-        resource.getResources().syncDefaultStream(device)
+    resource.getResources().syncDefaultStream(0)
     build_s = perf_counter() - start
-    if history:
-        after_build_mib = gpu_process_memory()[2]
-    assert all(child.ntotal == len(base) for child in indexes)
+    after_build_mib = gpu_process_memory()[2]
+    assert index.ntotal == len(base)
+    if cuvs:
+        configure_cuvs_pool(resource)
 
     probes = [None]
     if kind.startswith("ivf-"):
         probes = [1, 8, 32, 64]
-        if matched:
-            probes = [66 if cuvs else 64]
-        elif history and kind == "ivf-flat" and cuvs:
+        if kind == "ivf-flat" and cuvs:
             probes.append(66)
+    params = faiss.SearchParametersCagra() if kind == "cagra" else None
+    if params is not None:
+        params.itopk_size = 96
+    rows = []
     for nprobe in probes:
         if nprobe is not None:
             faiss.GpuParameterSpace().set_index_parameter(index, "nprobe", nprobe)
-            assert all(child.nprobe == nprobe for child in indexes)
-        params = faiss.SearchParametersCagra() if kind == "cagra" else None
-        if not (matched or history):
-            recall = recall_at_10(index, queries, truth, 256, params)
-            assert kind != "flat" or recall > 0.99, recall
+            assert index.nprobe == nprobe
 
         for batch in (1, 32, 256, 1024):
-            if matched or history:
-                if params is not None:
-                    params.itopk_size = 96
-                    # Auto selects a different search kernel for the large batch.
-                    params.max_iterations = 72 if batch == 1024 else 26
-                recall = recall_at_10(index, queries, truth, batch, params)
-                if kind == "flat":
-                    assert recall > 0.99, recall
-                if (matched or kind == "cagra") and abs(recall - 0.995) > 0.001:
-                    raise ValueError(f"{kind}, batch {batch}: recall {recall:.5f} outside target band")
+            if params is not None:
+                # Auto selects a different search kernel for the large batch.
+                params.max_iterations = 72 if batch == 1024 else 26
+            recall = recall_at_10(index, queries, truth, batch, params)
+            if kind == "flat":
+                assert recall > 0.99, recall
+            if kind == "cagra" and abs(recall - 0.995) > 0.001:
+                raise ValueError(f"{kind}, batch {batch}: recall {recall:.5f} outside target band")
             starts = np.random.default_rng(2026).integers(0, len(queries) - batch + 1, size=105)
             samples = []
             for call, offset in enumerate(starts):
@@ -129,15 +129,14 @@ def measure(kind, cuvs, resources, base, train, queries, truth, matched=False, h
                 if call >= 5:
                     samples.append(elapsed)
             p50, p95 = np.percentile(samples, [50, 95]) * 1000
-            row = [os.environ["CUDA_VISIBLE_DEVICES"], "cuvs" if cuvs else "classic",
-                   kind, nprobe, batch, build_s, recall, batch * len(samples) / sum(samples),
-                   p50, p95]
-            if matched or history:
-                row.extend([params.itopk_size, params.max_iterations] if params else [None, None])
-            if history:
-                row.extend([uuid, model, before_mib, after_build_mib, gpu_process_memory()[2]])
-            yield row
+            rows.append([
+                os.environ["CUDA_VISIBLE_DEVICES"], "cuvs" if cuvs else "classic",
+                kind, nprobe, batch, build_s, recall, batch * len(samples) / sum(samples), p50, p95,
+                params.itopk_size if params else None, params.max_iterations if params else None,
+                uuid, model, before_mib, after_build_mib, gpu_process_memory()[2],
+            ])
     print(f"Finished {kind} (use_cuvs={cuvs}), build {build_s:.2f}s", flush=True)
+    return rows
 
 
 def load_inputs():
@@ -147,17 +146,19 @@ def load_inputs():
         truth = data["neighbors"][:, :10]
     assert base.shape == (1_000_000, 128) and queries.shape == (10_000, 128)
     train = base[np.random.default_rng(2026).choice(len(base), 100_000, replace=False)]
-    resources = [faiss.StandardGpuResources() for _ in range(faiss.get_num_gpus())]
-    for device, resource in enumerate(resources):
-        resource.getResources().initializeForDevice(device)
-    return resources, base, train, queries, truth
+    resource = faiss.StandardGpuResources()
+    resource.getResources().initializeForDevice(0)
+    return resource, base, train, queries, truth
 
 
-def measure_one(pair):
-    return list(measure(*pair, *load_inputs(), history=True))
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args()
+    if not os.getenv("CUDA_VISIBLE_DEVICES") or faiss.get_num_gpus() != 1:
+        parser.error("select exactly one B300 with CUDA_VISIBLE_DEVICES")
+    if "NVIDIA_CUVS" not in faiss.get_compile_options():
+        parser.error("install a cuVS-enabled Faiss build")
 
-
-def append_run():
     run_started_utc = datetime.now(timezone.utc).isoformat(timespec="microseconds")
     pairs = [(kind, cuvs) for kind in ("flat", "ivf-flat", "ivf-pq") for cuvs in (False, True)]
     pairs.append(("cagra", True))
@@ -170,12 +171,12 @@ def append_run():
     ]
     data = io.StringIO(newline="")
     writer = csv.writer(data)
-    # A fresh CUDA process for each build keeps allocator caches out of the next baseline.
+    # Each index build gets a fresh CUDA process and allocator.
     with multiprocessing.get_context("spawn").Pool(1, maxtasksperchild=1) as pool:
         for rows in pool.imap(measure_one, pairs):
             for row in rows:
                 writer.writerow([run_started_utc, "SIFT1M", faiss.__version__, *row])
-    path = Path(__file__).with_name("b300-results.csv")
+    path = Path(__file__).with_name("benchmark.csv")
     with path.open("a+", newline="") as output:
         fcntl.flock(output, fcntl.LOCK_EX)
         output.seek(0)
@@ -187,39 +188,6 @@ def append_run():
         output.write(data.getvalue())
         output.flush()
     print(f"Appended {run_started_utc} to {path}", flush=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", nargs="?", help="optional new legacy CSV; default: append a full B300 run")
-    parser.add_argument("--matched-recall", action="store_true",
-                        help="compare CAGRA and both IVF-Flat backends near 99.5%% recall on one GPU")
-    args = parser.parse_args()
-    if not os.getenv("CUDA_VISIBLE_DEVICES") or not faiss.get_num_gpus():
-        parser.error("select available GPUs with CUDA_VISIBLE_DEVICES")
-    if "NVIDIA_CUVS" not in faiss.get_compile_options():
-        parser.error("install a cuVS-enabled Faiss build")
-    if args.matched_recall and faiss.get_num_gpus() != 1:
-        parser.error("--matched-recall requires one visible GPU")
-    if args.output is None:
-        if faiss.get_num_gpus() != 1 or args.matched_recall:
-            parser.error("the maintained CSV requires one visible B300 and no other options")
-        append_run()
-        return
-
-    inputs = load_inputs()
-    with open(args.output, "x", newline="", buffering=1) as output:
-        writer = csv.writer(output)
-        writer.writerow(["devices", "backend", "index", "nprobe", "batch", "build_s",
-                         "recall_at_10", "qps", "p50_ms", "p95_ms"]
-                        + (["itopk_size", "max_iterations"] if args.matched_recall else []))
-        if args.matched_recall:
-            for kind, cuvs in [("ivf-flat", False), ("ivf-flat", True), ("cagra", True)]:
-                writer.writerows(measure(kind, cuvs, *inputs, matched=True))
-            return
-        for kind in ("flat", "ivf-flat", "ivf-pq"):
-            for cuvs in ((True, False) if kind == "ivf-flat" else (False, True)):
-                writer.writerows(measure(kind, cuvs, *inputs))
 
 
 if __name__ == "__main__":

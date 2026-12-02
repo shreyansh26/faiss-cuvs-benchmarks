@@ -20,6 +20,12 @@ fi
 diff -u <(sed -n '/^https:/p' native-linux-64.lock | sort) \
         <("$mamba" list -p "$PWD/.native" --explicit --sha256 --no-pip | sed -n '/^https:/p' | sort)
 
+"${CXX:-g++}" -std=c++20 -O2 -shared -fPIC -DUSE_NVIDIA_CUVS \
+    -isystem .native/include/rapids -isystem .native/include \
+    -isystem .native/targets/x86_64-linux/include -isystem .native/targets/x86_64-linux/include/cccl \
+    rmm_pool.cpp -L.native/lib -Wl,-rpath,'$ORIGIN' -lfaiss -lrmm -lcudart \
+    -o .native/lib/libbenchmark_rmm_pool.so
+
 uv venv --allow-existing --python .native/bin/python --system-site-packages .venv
 uv sync --locked --python .native/bin/python
 uv run --locked python -c 'import faiss; assert "NVIDIA_CUVS" in faiss.get_compile_options()'

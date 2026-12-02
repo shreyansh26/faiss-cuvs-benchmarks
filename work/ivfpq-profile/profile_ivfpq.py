@@ -6,7 +6,7 @@ from pathlib import Path
 from time import perf_counter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from benchmark import faiss, load_inputs, make_index, np, recall_at_10
+from benchmark import configure_cuvs_pool, faiss, load_inputs, make_index, np, recall_at_10
 
 
 def main():
@@ -24,21 +24,20 @@ def main():
     if args.compare_pool and (args.capture or args.backend != "cuvs"):
         parser.error("--compare-pool requires cuvs and timing without capture")
 
-    resources, base, train, queries, truth = load_inputs()
-    assert len(resources) == 1
-    index = make_index("ivf-pq", args.backend == "cuvs", 0, resources[0])
+    if faiss.get_num_gpus() != 1:
+        parser.error("select exactly one GPU with CUDA_VISIBLE_DEVICES")
+    resource, base, train, queries, truth = load_inputs()
+    index = make_index("ivf-pq", args.backend == "cuvs", resource)
     index.train(train)
     index.add(base)
-    resources[0].getResources().syncDefaultStream(0)
+    resource.getResources().syncDefaultStream(0)
     faiss.GpuParameterSpace().set_index_parameter(index, "nprobe", 32)
     assert index.ntotal == len(base) and index.nprobe == 32
 
     if not args.rmm_pool:
         recall_without_pool = measure_search(index, queries, truth, args, pooled=False)
     if args.rmm_pool or args.compare_pool:
-        pool = ctypes.CDLL(str(Path(__file__).with_name("rmm_pool.so")), mode=ctypes.RTLD_GLOBAL)
-        pool.install_rmm_pool.argtypes = [ctypes.c_void_p]
-        assert pool.install_rmm_pool(int(resources[0].this)) == 0
+        configure_cuvs_pool(resource)
         recall_with_pool = measure_search(index, queries, truth, args, pooled=True)
         if args.compare_pool:
             assert recall_with_pool == recall_without_pool, (recall_without_pool, recall_with_pool)

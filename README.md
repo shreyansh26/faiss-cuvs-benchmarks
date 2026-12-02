@@ -1,10 +1,10 @@
 # GPU vector search on one NVIDIA B300
 
-This benchmark compares classic GPU Faiss and cuVS-backed Faiss on SIFT1M. Both backends use the same Faiss binary, the same one million 128-dimensional vectors, and the same 10,000 queries. The runner measures the cost of building each index and the latency, throughput, recall@10, and GPU memory of searching it. [Benchmark code](benchmark.py) · [Single-B300 results](b300-results.csv)
+This benchmark compares classic GPU Faiss and cuVS-backed Faiss on SIFT1M. Both backends use the same Faiss binary, the same one million 128-dimensional vectors, and the same 10,000 queries. The runner measures the cost of building each index and the latency, throughput, recall@10, and GPU memory of searching it. [Benchmark code](benchmark.py) · [Single-B300 results with pooled cuVS](benchmark.csv)
 
 ## Quick start
 
-Run the commands from the project root on Linux x86-64 with Bash, `uv`, `curl`, and an NVIDIA B300 visible to `nvidia-smi`. The recorded run used driver 580.159.03 and uv 0.11.26.
+Run the commands from the project root on Linux x86-64 with Bash, `uv`, `curl`, a C++20 compiler (`g++` by default), and an NVIDIA B300 visible to `nvidia-smi`. The recorded run used driver 580.159.03 and uv 0.11.26.
 
 **1. Create the locked environment.**
 
@@ -12,7 +12,7 @@ Run the commands from the project root on Linux x86-64 with Bash, `uv`, `curl`, 
 ./setup-env.sh
 ```
 
-The benchmark runs through **uv**. The setup script downloads micromamba locally to install the Conda build of GPU Faiss with cuVS and its native libraries in `.native/`. It then creates `.venv/` with that prefix’s Python, runs `uv sync --locked`, and checks that Faiss has cuVS enabled. You can rerun the script in an existing checkout. [Setup script](setup-env.sh)
+The benchmark runs through **uv**. The setup script downloads micromamba locally to install the Conda build of GPU Faiss with cuVS and its native libraries in `.native/`. It compiles the allocator helper against that prefix, creates `.venv/` with the prefix’s Python, runs `uv sync --locked`, and checks that Faiss has cuVS enabled. You can rerun the script in an existing checkout. [Setup script](setup-env.sh)
 
 | Project files | What they pin |
 |---|---|
@@ -36,7 +36,9 @@ CUDA_VISIBLE_DEVICES=7 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 \
     uv run --locked python benchmark.py
 ```
 
-A completed run appends **80 rows** to the maintained CSV. All rows from a run share one UTC timestamp. Each backend/index pair gets a fresh process and one index build, which serves every search configuration for that pair. [b300-results.csv](b300-results.csv)
+A completed run appends **80 rows** to `benchmark.csv`, including **32 IVF-PQ rows** covering both backends at all four batch sizes and probe counts. All rows from a run share one UTC timestamp. Each backend/index pair gets a fresh process and one index build, which serves every search configuration for that pair. [Benchmark results](benchmark.csv)
+
+After each cuVS build and before the first search, the runner installs a process-local RMM pool per GPU and routes both RAFT workspaces through it. Each pool initially reserves 256 MiB and can grow as needed. The after-search memory column includes retained pool memory. [Allocator helper](rmm_pool.cpp)
 
 ## What gets compared
 
@@ -55,13 +57,15 @@ Each IVF index trains on the same 100,000 base vectors, sampled without replacem
 
 ## Results at matched recall
 
-At batch **1,024**, CAGRA delivered **1,085,637 queries/s** at 99.512% recall. cuVS IVF-Flat delivered 214,013 queries/s at 99.507% recall. These measurements are from the December 2, 2026 run on B300 device 7. [Raw measurements](b300-results.csv)
+For a comparison near 99.5% recall, select classic IVF-Flat at 64 probes, cuVS IVF-Flat at 66 probes, and CAGRA at the same batch size from a single completed run. Check each row’s `recall_at_10` before comparing throughput.
+
+At batch **1,024**, CAGRA delivered **1,001,700 queries/s** at 99.511% recall. cuVS IVF-Flat delivered 242,567 queries/s at 99.504% recall. These measurements are from the full pooled run on B300 device 7. [Raw measurements](benchmark.csv)
 
 | Backend and index | Build (s) | Recall@10 | Queries/s | Batch p50 (ms) | GPU after search (MiB) |
 |---|---:|---:|---:|---:|---:|
-| Classic IVF-Flat, 64 probes | 0.83 | 99.506% | 113,489 | 9.01 | 3,030 |
-| cuVS IVF-Flat, 66 probes | 0.52 | 99.507% | 214,013 | 4.70 | 3,008 |
-| cuVS CAGRA | 54.48 | 99.512% | 1,085,637 | 0.93 | 3,060 |
+| Classic IVF-Flat, 64 probes | 2.70 | 99.506% | 109,084 | 9.17 | 3,030 |
+| cuVS IVF-Flat, 66 probes | 0.65 | 99.504% | 242,567 | 4.21 | 3,264 |
+| cuVS CAGRA | 81.63 | 99.511% | 1,001,700 | 1.00 | 3,316 |
 
 Batch size matters. In two earlier runs, single-query median latency overlapped for CAGRA (0.292–0.312 ms) and cuVS IVF-Flat (0.285–0.318 ms). At batch 1,024, CAGRA delivered 5.06–5.22× the throughput of cuVS IVF-Flat in those runs. [First comparison](archive/b300-cagra-ivf.csv) · [Independent repeat](archive/b300-cagra-ivf-repeat.csv)
 
@@ -78,6 +82,6 @@ Compare rows at the same batch size and similar **measured recall**. A row repre
 | `recall_at_10` | Fraction from 0 to 1 of the ten reference IDs recovered, measured separately over all 10,000 queries at the row’s batch size. Ties at the tenth distance can give exact search a slightly different valid ID. |
 | `gpu_before_build_mib`, `gpu_after_build_mib`, `gpu_after_search_mib` | Resident GPU memory for the benchmark PID, sampled after resource initialization, after the synchronized build, and after the timed searches. Values include CUDA context and retained buffers. Transient peaks can be higher. |
 
-For the build’s incremental GPU footprint, subtract `gpu_before_build_mib` from `gpu_after_build_mib`. For example, the CAGRA build above went from 2,218 to 3,028 MiB, an increase of 810 MiB. Its process held 3,060 MiB after the batch-1,024 searches.
+For the build’s incremental GPU footprint, subtract `gpu_before_build_mib` from `gpu_after_build_mib`. For example, the CAGRA build above went from 2,218 to 3,028 MiB, an increase of 810 MiB. Its process held 3,316 MiB after the batch-1,024 searches.
 
 Earlier one- and two-GPU sweeps are available in the archive. The two-GPU runs replicated the full index and split each query batch across devices. Those CSVs used a separate timing format and did not record memory. [Archived measurements](archive/)
