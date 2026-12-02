@@ -74,25 +74,25 @@ Each figure compares all nine backend/index combinations in the latest complete 
 
 [Explore the interactive plots on GitHub Pages](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)
 
-### Batch size 1
+### Batch size 256
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1](docs/batch-1.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 256](docs/batch-256.svg)
 
 ### Batch size 1,024
 
 ![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1,024](docs/batch-1024.svg)
 
 <details>
-<summary>Batch size 32</summary>
+<summary>Batch size 1</summary>
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 32](docs/batch-32.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1](docs/batch-1.svg)
 
 </details>
 
 <details>
-<summary>Batch size 256</summary>
+<summary>Batch size 32</summary>
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 256](docs/batch-256.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 32](docs/batch-32.svg)
 
 </details>
 
