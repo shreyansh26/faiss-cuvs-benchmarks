@@ -74,6 +74,8 @@ Batch size matters. In two earlier runs, single-query median latency overlapped 
 
 Compare rows at the same batch size and similar **measured recall**. A row represents one search setting. Build measurements repeat across all rows that use the same index build.
 
+The cuVS IVF-RaBitQ rows with `run_started_utc` beginning `2026-12-02T18:55:38` used `QUANT4`. The full rerun beginning `2026-12-02T19:15:42` used `LUT16`. [Benchmark results](benchmark.csv)
+
 | Columns | Interpretation |
 |---|---|
 | `run_started_utc`, `dataset`, `faiss_version`, `gpu_model`, `gpu_uuid`, `cuda_visible_devices` | Identify the run, software, and physical GPU. |
