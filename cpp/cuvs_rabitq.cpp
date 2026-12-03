@@ -8,6 +8,11 @@
 
 namespace rabitq = cuvs::neighbors::ivf_rabitq;
 
+/**
+ * Build a one-bit cuVS IVF-RaBitQ index from a host float32 matrix using
+ * Faiss's RAFT handle. The caller owns the result and releases it with
+ * free_rabitq. Return nullptr on failure.
+ */
 extern "C" rabitq::index<int64_t>* build_rabitq(
     faiss::gpu::StandardGpuResources* resource, const float* base, int64_t rows, int64_t dim) {
     try {
@@ -17,6 +22,7 @@ extern "C" rabitq::index<int64_t>* build_rabitq(
         params.bits_per_dim = 1;
         auto dataset = raft::make_host_matrix_view(base, rows, dim);
         auto index = rabitq::build(handle, params, dataset);
+        // Wait for the GPU build to finish before returning control to Python.
         handle.sync_stream();
         if (index.size() != rows) {
             throw std::runtime_error("IVF-RaBitQ did not index the entire dataset");
@@ -28,6 +34,11 @@ extern "C" rabitq::index<int64_t>* build_rabitq(
     }
 }
 
+/**
+ * Probe nprobe IVF lists for each host query and write up to k distances
+ * and neighbor IDs per query into caller-provided host buffers. Return 0
+ * when the results are ready or 1 on failure.
+ */
 extern "C" int search_rabitq(
     faiss::gpu::StandardGpuResources* resource, rabitq::index<int64_t>* index,
     int nprobe, const float* queries, int64_t rows, int64_t k, float* distances, int64_t* ids) {
@@ -35,6 +46,7 @@ extern "C" int search_rabitq(
         auto& handle = resource->getRaftHandle(0);
         auto stream = handle.get_stream();
         const auto dim = static_cast<int64_t>(index->dim());
+        // cuVS search takes device matrices, so stage host inputs and outputs on the GPU.
         rmm::device_uvector<float> query_buf(rows * dim, stream);
         rmm::device_uvector<float> distance_buf(rows * k, stream);
         rmm::device_uvector<int64_t> id_buf(rows * k, stream);
@@ -51,6 +63,7 @@ extern "C" int search_rabitq(
                                      cudaMemcpyDeviceToHost, stream.get()));
         RAFT_CUDA_TRY(cudaMemcpyAsync(ids, id_buf.data(), id_buf.size() * sizeof(int64_t),
                                      cudaMemcpyDeviceToHost, stream.get()));
+        // Wait for both copies so Python can read the results immediately.
         handle.sync_stream();
         return 0;
     } catch (const std::exception& error) {
@@ -59,6 +72,7 @@ extern "C" int search_rabitq(
     }
 }
 
+/// Destroy an index returned by build_rabitq and release its GPU storage.
 extern "C" void free_rabitq(rabitq::index<int64_t>* index) {
     delete index;
 }
