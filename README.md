@@ -102,5 +102,3 @@ The cuVS IVF-RaBitQ rows with `run_started_utc` beginning `2026-12-02T18:55:38` 
 | `gpu_before_build_mib`, `gpu_after_build_mib`, `gpu_after_search_mib` | Resident GPU memory for the benchmark PID, sampled after resource initialization, after the synchronized build, and after the timed searches. Values include CUDA context and retained buffers. Transient peaks can be higher. GPU fields are empty on `faiss-cpu` rows. |
 
 For the build’s incremental GPU footprint, subtract `gpu_before_build_mib` from `gpu_after_build_mib`.
-
-Earlier one- and two-GPU sweeps are available in the archive. The two-GPU runs replicated the full index and split each query batch across devices. Those CSVs used a separate timing format and did not record memory. [Archived measurements](archive/)
