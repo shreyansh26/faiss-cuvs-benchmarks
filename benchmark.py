@@ -69,6 +69,11 @@ def gpu_process_memory():
 
 @cache
 def native_helpers():
+    """Load and cache the C++ helpers built by setup-env.sh.
+
+    The shared library exposes the RMM pool installer and the cuVS IVF-RaBitQ
+    build, search, and cleanup functions through ctypes.
+    """
     path = Path(__file__).resolve().parent / ".native/lib/libbenchmark_rmm_pool.so"
     try:
         return ctypes.CDLL(str(path), mode=ctypes.RTLD_GLOBAL)
@@ -77,6 +82,11 @@ def native_helpers():
 
 
 def configure_cuvs_pool(resource):
+    """Route both RAFT workspaces through a process-local RMM pool on CUDA device 0.
+
+    Call this after building the index and before searching. The pool starts at
+    256 MiB and reuses GPU allocations across searches.
+    """
     pool = native_helpers()
     pool.install_rmm_pool.argtypes = [ctypes.c_void_p, ctypes.c_int]
     if pool.install_rmm_pool(int(resource.this), 0):
@@ -84,6 +94,12 @@ def configure_cuvs_pool(resource):
 
 
 class CuvsRaBitQ:
+    """Wrap a native one-bit cuVS IVF-RaBitQ index with a Faiss-style search API.
+
+    Build the index from host vectors using Faiss's GPU resources. Search
+    probes `nprobe` IVF lists and returns distances and neighbor IDs as NumPy
+    arrays. The wrapper owns and frees the native index.
+    """
     _index = None
 
     def __init__(self, resource, base):
