@@ -6,6 +6,10 @@ This started as a way to see how much cuVS actually buys you over classic GPU Fa
 
 **[Interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)** · [benchmark.py](benchmark.py) · [benchmark.csv](benchmark.csv)
 
+## Technical notes
+
+[CAGRA](docs/cagra.md) · [RaBitQ and IVF-RaBitQ](docs/rabitq.md) · [Product quantization and IVF-PQ](docs/pq.md) · [RAFT and RMM memory pooling](docs/raft-rmm-memory-pool.md)
+
 ## Results
 
 All numbers below come from the latest complete B300 run (`2026-12-02T19:15:42Z`, Faiss 1.16.0, libcuvs 26.10.00, pooled RMM workspaces, `LUT16` for cuVS IVF-RaBitQ). Memory is the incremental GPU footprint added by the index (`gpu_after_build_mib - gpu_before_build_mib`).
