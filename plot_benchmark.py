@@ -352,8 +352,8 @@ def main():
         batch: figure_for_batch(batch, batches[batch], recall_range, metric_ranges)
         for batch in sorted(batches)
     }
-    output = ROOT / "docs"
-    output.mkdir(exist_ok=True)
+    output = ROOT / "docs" / "plots"
+    output.mkdir(parents=True, exist_ok=True)
     pio.write_images(
         list(figures.values()), [output / f"batch-{batch}.svg" for batch in figures],
         width=1040,

@@ -4,7 +4,7 @@ Benchmarks and notes comparing classic GPU Faiss against NVIDIA cuVS-backed Fais
 
 This started as a way to see how much cuVS actually buys you over classic GPU Faiss, and turned into a set of practical lessons on GPU allocators, batching, compression ceilings, and how easily naive ANN benchmarks mislead you.
 
-**[Interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/)** · [benchmark.py](benchmark.py) · [benchmark.csv](benchmark.csv)
+**[Interactive plots](https://shreyansh26.github.io/faiss-cuvs-benchmarks/plots/)** · [benchmark.py](benchmark.py) · [benchmark.csv](benchmark.csv)
 
 ## Technical notes
 
@@ -32,27 +32,27 @@ All numbers below come from the latest complete B300 run (`2026-12-02T19:15:42Z`
 
 ### Throughput & tail latency vs. recall@10
 
-Use the [interactive page](https://shreyansh26.github.io/faiss-cuvs-benchmarks/) to zoom into 99–100% recall, hover exact settings, or toggle RaBitQ off to tighten the axes.
+Use the [interactive page](https://shreyansh26.github.io/faiss-cuvs-benchmarks/plots/) to zoom into 99–100% recall, hover exact settings, or toggle RaBitQ off to tighten the axes.
 
 #### Batch size 256
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 256](docs/batch-256.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 256](docs/plots/batch-256.svg)
 
 #### Batch size 1,024
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1,024](docs/batch-1024.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1,024](docs/plots/batch-1024.svg)
 
 <details>
 <summary>Batch size 1</summary>
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1](docs/batch-1.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 1](docs/plots/batch-1.svg)
 
 </details>
 
 <details>
 <summary>Batch size 32</summary>
 
-![Throughput and p95 latency vs. recall@10 for all nine series at batch size 32](docs/batch-32.svg)
+![Throughput and p95 latency vs. recall@10 for all nine series at batch size 32](docs/plots/batch-32.svg)
 
 </details>
 
@@ -112,7 +112,7 @@ echo 'dd6f0a6ed6b7ebb8934680f861a33ed01ff33991eaee4fd60914d854a0ca5984  sift-128
 CUDA_VISIBLE_DEVICES=7 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 \
     uv run --locked python benchmark.py
 
-# 4. Regenerate docs/ SVGs and interactive HTML (requires Chrome/Chromium)
+# 4. Regenerate SVGs and interactive HTML in docs/plots/ (requires Chrome/Chromium)
 uv run plot_benchmark.py
 ```
 
